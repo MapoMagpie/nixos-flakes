@@ -21,13 +21,13 @@
 # outputHash in 40e99b7 ("nix: fix smithay outputHashes after fork rev bump").
 
 let
-  rev = "fbb54344e5b4a674287aeb563ea15509967e3eb0";
+  rev = "75d86ae28ea810134ce33dd1e4efaacfd095ca72";
 
   src = fetchFromGitHub {
     owner = "MapoMagpie";
     repo = "ShojiWM";
     inherit rev;
-    hash = "sha256-WV02sjsrmOpVOiqIT4Aa+OMfPtYoERQf0EUF36MA0tQ=";
+    hash = "sha256-yamnCFJMmpR6dzoxTnWK0VSi5BifEeB1RdxDyLo4esQ=";
   };
 in
 callPackage (src + "/nix/package.nix") {
