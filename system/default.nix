@@ -27,8 +27,11 @@
       "i2c"
       "libvirtd"
     ];
-    openssh.authorizedKeys.keys = host.openssh.authorizedKeys.keys;
+    openssh.authorizedKeys.keys = host.openssh.authorizedKeys.normal;
   };
+
+  # root 的 ssh 公钥: 未显式配置 rootOpensshKeys 时回退到普通用户的 keys
+  users.users.root.openssh.authorizedKeys.keys = host.openssh.authorizedKeys.root;
 
   environment = {
     variables = {

@@ -9,7 +9,13 @@ if hostname == "maponixos" then
     hostname = "maponixos";
     userDesc = "Mapo Magpie";
     userInitPass = "changepassword";
-    openssh.authorizedKeys.keys = [ ];
+    openssh.authorizedKeys = {
+      normal = [
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHujke7fBecvwbiBDr2FgV6clGXFDCxSeHxvK5Z0tQjv mapomagpie@kamonixos"
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMywQMgLZyIAOXH6iP0htnmIiyyT3/VOLyFkam2gULs3 mapomagpie@slavenixostwo"
+      ];
+      root = [ ];
+    };
     git = {
       userName = "MapoMagpie";
       userEmail = "zsyjk@live.cn";
@@ -31,9 +37,10 @@ else if hostname == "slavenixos" then
     hostname = "slavenixos";
     userDesc = "Mapo Magpie Slave";
     userInitPass = "changepassword";
-    openssh.authorizedKeys.keys = [
-      "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHujke7fBecvwbiBDr2FgV6clGXFDCxSeHxvK5Z0tQjv mapomagpie@kamonixos"
-    ];
+    openssh.authorizedKeys = {
+      normal = [ "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHujke7fBecvwbiBDr2FgV6clGXFDCxSeHxvK5Z0tQjv mapomagpie@kamonixos" ];
+      root = [ "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHujke7fBecvwbiBDr2FgV6clGXFDCxSeHxvK5Z0tQjv mapomagpie@kamonixos" ];
+    };
     git = {
       userName = "MapoMagpie";
       userEmail = "zsyjk@live.cn";
@@ -55,9 +62,10 @@ else if hostname == "slavenixostwo" then
     hostname = "slavenixostwo";
     userDesc = "Mapo Magpie Slave Two";
     userInitPass = "changepassword";
-    openssh.authorizedKeys.keys = [
-      "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHujke7fBecvwbiBDr2FgV6clGXFDCxSeHxvK5Z0tQjv mapomagpie@kamonixos"
-    ];
+    openssh.authorizedKeys = {
+      normal = [ "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHujke7fBecvwbiBDr2FgV6clGXFDCxSeHxvK5Z0tQjv mapomagpie@kamonixos" ];
+      root = [ "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHujke7fBecvwbiBDr2FgV6clGXFDCxSeHxvK5Z0tQjv mapomagpie@kamonixos" ];
+    };
     git = {
       userName = "MapoMagpie";
       userEmail = "zsyjk@live.cn";
