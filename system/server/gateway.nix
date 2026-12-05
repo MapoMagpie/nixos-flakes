@@ -54,28 +54,20 @@ let
 
   # 是否也劫持 v6:53。开启前必须把 config.yaml 的 dns.listen 改成双栈（":1053"），
   # 否则 v6 客户端 DNS 会被 RST。
-  hijackDns6 = false;
+  hijackDns6 = true;
 
   # ===== 配置路径 =====
   userHome = config.users.users.${host.username}.home;
   configFile = "${userHome}/.config/mihomo/config.yaml";
 
   # ===== 规则片段 =====
-  ifaceRule = lib.optionalString (lanIfaces != [ ]) (
-    lib.concatMapStringsSep "\n  " (i: "iifname != \"${i}\" return") lanIfaces
-  );
+  ifaceRule = lib.optionalString (lanIfaces != [ ]) (lib.concatMapStringsSep "\n  " (i: "iifname != \"${i}\" return") lanIfaces);
 
-  lanRule4 = lib.optionalString (
-    lanSubnets != [ ]
-  ) "meta nfproto ipv4 ip saddr != { ${lib.concatStringsSep ", " lanSubnets} } return";
+  lanRule4 = lib.optionalString (lanSubnets != [ ]) "meta nfproto ipv4 ip saddr != { ${lib.concatStringsSep ", " lanSubnets} } return";
 
-  lanRule6 = lib.optionalString (
-    lanSubnet6 != null
-  ) "meta nfproto ipv6 ip6 saddr != { ${lanSubnet6} } return";
+  lanRule6 = lib.optionalString (lanSubnet6 != null) "meta nfproto ipv6 ip6 saddr != { ${lanSubnet6} } return";
 
-  bypassMacRule = lib.optionalString (bypassMacs != [ ]) (
-    "ether saddr { ${lib.concatStringsSep ", " bypassMacs} } return"
-  );
+  bypassMacRule = lib.optionalString (bypassMacs != [ ]) ("ether saddr { ${lib.concatStringsSep ", " bypassMacs} } return");
 
   portList = "{ " + lib.concatStringsSep ", " (map toString extraPorts) + " }";
   portRule = lib.optionalString (extraPorts != [ ]) (
