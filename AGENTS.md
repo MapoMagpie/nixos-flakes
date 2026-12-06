@@ -45,6 +45,7 @@ Hosts are defined as attrsets in `hosts/default.nix` with boolean flags controll
 - `host.enable_ui_master` — additional dev tools (codex, claude-code, chromium)
 - `host.enable_game` — steam, prismlauncher
 - `host.enable_server` — qbittorrent, logind tweaks
+- `host.blacklistNouveau` — headless hosts with an unused NVIDIA card; blacklists the `nouveau` module via `boot.blacklistedKernelModules` (see the 6.18.64 devinit regression note in `system/default.nix`)
 
 ### Dotfile management pattern
 User configs use a two-layer pattern:

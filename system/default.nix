@@ -1,5 +1,6 @@
 {
   pkgs,
+  lib,
   host,
   ...
 }:
@@ -116,6 +117,10 @@
     initrd.enable = true;
     opencl.enable = true;
   };
+
+  # 无头机器上用不到的独显驱动会在 probe 阶段污染启动日志，甚至（命中驱动 bug 时）
+  # 直接挂死，例如 nouveau 6.18.64+ 的 devinit 回归。用 host flag 显式拉黑。
+  boot.blacklistedKernelModules = lib.optionals (host.blacklistNouveau or false) [ "nouveau" ];
 
   boot.extraModprobeConfig =
     if host.hostname == "maponixos" then
