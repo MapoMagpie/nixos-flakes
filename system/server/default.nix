@@ -1,7 +1,7 @@
 { host, ... }:
 {
   imports = [
-    ./qbittorrent.nix
+    # ./qbittorrent.nix
     ./logind.nix
   ]
   # 旁路网关（mihomo TProxy）：只给需要做网关的机器开启
