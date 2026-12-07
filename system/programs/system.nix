@@ -55,6 +55,7 @@
     socat
 
     ddcutil
+    brightnessctl
 
     ntfs3g
 
@@ -64,6 +65,7 @@
     # helix (from overlay, pre-built runtime avoids eval overhead)
     helix
     miniserve
+    shpool
 
     tldr
     bat
