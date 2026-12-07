@@ -18,13 +18,21 @@ let
 in
 {
   imports = [
-    ../../pkgs/shojiwm/nixos-module.nix
+    # Verbatim copy of upstream's `nix/nixos-module.nix` (the flake's
+    # `nixosModules.default`) at the rev pinned in pkgs/shojiwm/package.nix;
+    # refreshed by pkgs/shojiwm/update.sh. Its `{ self }:` head takes the flake's
+    # own `self`, which the module never reads — pass null instead of reaching for
+    # `pkgs` here, which would recurse while `imports` is collected.
+    (import ../../pkgs/shojiwm/nixos-module.nix { self = null; })
   ];
 
-  programs.niri.enable = true;
+  programs.niri.enable = false;
 
   programs.shojiwm = {
     enable = true;
+    # pkgs.shojiwm is built from the same nixpkgs as the system (the overlay is
+    # applied to it) and additionally has xwayland on the compositor's PATH.
+    package = pkgs.shojiwm;
     portal.enable = true;
     xwaylandSatellite.enable = true;
     initConfig = {

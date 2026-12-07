@@ -1,6 +1,18 @@
 #!/usr/bin/env nix-shell
 #! nix-shell -i bash -p bash nix jq curl nix-prefetch-git
 
+# Bumps the pinned ShojiWM commit. The derivation itself lives upstream
+# (`nix/package.nix` inside the fetched tree), so only `rev` and the
+# `fetchFromGitHub` nar hash change here, plus a refreshed copy of the
+# revision's `nix/nixos-module.nix` (imported by path from
+# system/programs/system-ui.nix). Before patching, the new tarball is checked
+# for the assumptions pkgs/shojiwm/package.nix makes about it:
+#   * it still ships `nix/package.nix` and `nix/nixos-module.nix`;
+#   * the module still ignores the `self` argument (system-ui.nix passes null);
+#   * every git-dep outputHash in nix/package.nix matches the new Cargo.lock
+#     (upstream has shipped stale smithay hashes before, which only fail
+#     halfway through a long Rust build).
+
 set -euo pipefail
 
 REPO="MapoMagpie/ShojiWM"
@@ -25,21 +37,34 @@ fi
 
 echo "bumping $current -> $latest"
 
-# --- 2. fetchFromGitHub nar hash for the new rev ---------------------------
-hash="$(nix-prefetch-url --unpack --type sha256 \
-  "https://github.com/$REPO/archive/$latest.tar.gz")"
-sri="$(nix hash convert --hash-algo sha256 --to sri "$hash")"
-
-# --- 3. verify the new source's git-dep outputHashes -----------------------
-# Upstream has shipped stale smithay outputHashes before; check every git dep
-# in the new Cargo.lock against nix/package.nix so a broken pin is caught
-# here instead of as a fetchgit hash-mismatch mid-build.
+# --- 2. fetch and unpack the new source ------------------------------------
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 curl ${GITHUB_TOKEN:+-u ":$GITHUB_TOKEN"} -fsSL \
   "https://github.com/$REPO/archive/$latest.tar.gz" | tar xz -C "$tmp"
 src="$tmp/ShojiWM-$latest"
 
+for f in nix/package.nix nix/nixos-module.nix; do
+  if [ ! -f "$src/$f" ]; then
+    echo "error: $f is missing at $latest; upstream moved its packaging" >&2
+    echo "  -> adapt pkgs/shojiwm/package.nix before bumping" >&2
+    exit 1
+  fi
+done
+
+# --- 3. the module must still ignore `self` --------------------------------
+# system/programs/system-ui.nix instantiates the copied module with
+# `{ self = null; }`, which only holds while the module does not read `self`.
+# If it does, pass a real stand-in for the flake's `self` there instead.
+if grep -vE '^[[:space:]]*#' "$src/nix/nixos-module.nix" \
+  | grep -vE '^\{ self \}:' \
+  | grep -qw 'self'; then
+  echo "error: nix/nixos-module.nix now uses \`self\` at $latest" >&2
+  echo "  -> update the module import in system/programs/system-ui.nix" >&2
+  exit 1
+fi
+
+# --- 4. verify the new source's git-dep outputHashes -----------------------
 bad=0
 while read -r name url; do
   [ -n "$name" ] || continue
@@ -69,8 +94,15 @@ if [ "$bad" -ne 0 ]; then
   exit 1
 fi
 
-# --- 4. patch package.nix in place -----------------------------------------
+# --- 5. patch package.nix and refresh the module copy ----------------------
+hash="$(nix-prefetch-url --unpack --type sha256 \
+  "https://github.com/$REPO/archive/$latest.tar.gz")"
+sri="$(nix hash convert --hash-algo sha256 --to sri "$hash")"
+
 sed -i "s|rev = \"$current\"|rev = \"$latest\"|" "$PKG"
 sed -i "s|hash = \"sha256-[^\"]*\"|hash = \"$sri\"|" "$PKG"
+
+# Verbatim copy, so pkgs/shojiwm/nixos-module.nix always matches the pinned rev.
+cp "$src/nix/nixos-module.nix" "$DIR/nixos-module.nix"
 
 echo "updated to $latest (hash $sri)"

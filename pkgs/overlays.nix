@@ -22,11 +22,12 @@
       # };
       # ShojiWM is vendored from a pinned upstream commit and built from the
       # fetched tree's own nix/package.nix (see ./shojiwm/package.nix); bump
-      # rev/hash via ./shojiwm/update.sh.
+      # rev/hash via ./shojiwm/update.sh. Args mirror ShojiWM's flake: the
+      # module's `xwaylandSatellite` option adds the external satellite itself,
+      # so it is deliberately not baked in here.
       shojiwm = super.callPackage ./shojiwm/package.nix {
         libgbm = super.libgbm or super.mesa;
         xwayland = super.xwayland or (super.xorg.xwayland or null);
-        xwaylandSatellite = super.xwayland-satellite or null;
       };
     })
   ];

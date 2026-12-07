@@ -12,7 +12,8 @@
       shojiwm = {
         # "org.freedesktop.impl.portal.Notification" = "gnome";
         "org.freedesktop.impl.portal.FileChooser" = "termfilechooser";
-        "org.freedesktop.impl.portal.ScreenCast" = "wlr";
+        # ScreenCast/Screenshot are set by upstream's ShojiWM module (they route
+        # to ShojiWM's own portal backend); defining them here would conflict.
         # "org.freedesktop.impl.portal.Secret" = "gnome-keyring";
       };
     };
