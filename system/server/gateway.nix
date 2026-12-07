@@ -7,6 +7,8 @@
 #      改配置只要 `systemctl restart mihomo`，不用 rebuild。
 #   3. 不用 services.mihomo：它的 PrivateUsers / RestrictAddressFamilies 会让
 #      IP_TRANSPARENT 拿不到 host netns 的 CAP_NET_ADMIN，TProxy 起不来。
+#   4. 额外发 IPv6 RA（radvd，默认路由 high 优先级 + RDNSS），让只能静态配 v4
+#      的设备（Android）也能把 v6 网关/DNS 指向本机，见第 8 节。
 #
 # 下面 let 里的常量必须与 config.yaml 对齐（tproxy-port / routing-mark /
 # fake-ip-range / fake-ip-range6 / ipv6 / dns.listen），否则规则和 mihomo 对不上。
@@ -26,7 +28,9 @@ let
     "192.168.1.0/24"
     "192.168.10.0/24"
   ]; # 局域网 v4 网段；[] = 不限制源地址
-  lanSubnet6 = null; # 局域网 v6 前缀；null = 不限制（单网卡下靠 lanIfaces 即可）
+  # 局域网 v6 前缀刻意留 null：光猫 PD 的前缀会变（首选期 2 天），写死后一旦换
+  # 前缀，v6 规则会静默失效（客户端 v6 全部绕过代理）。单网卡下靠 lanIfaces 即可。
+  lanSubnet6 = null;
 
   tproxyPort = 7893; # TProxy（TCP+UDP，v4/v6 共用）
   dnsPort = 1053; # mihomo DNS（避开 systemd-resolved 的 53）
@@ -61,13 +65,21 @@ let
   configFile = "${userHome}/.config/mihomo/config.yaml";
 
   # ===== 规则片段 =====
-  ifaceRule = lib.optionalString (lanIfaces != [ ]) (lib.concatMapStringsSep "\n  " (i: "iifname != \"${i}\" return") lanIfaces);
+  ifaceRule = lib.optionalString (lanIfaces != [ ]) (
+    lib.concatMapStringsSep "\n  " (i: "iifname != \"${i}\" return") lanIfaces
+  );
 
-  lanRule4 = lib.optionalString (lanSubnets != [ ]) "meta nfproto ipv4 ip saddr != { ${lib.concatStringsSep ", " lanSubnets} } return";
+  lanRule4 = lib.optionalString (
+    lanSubnets != [ ]
+  ) "meta nfproto ipv4 ip saddr != { ${lib.concatStringsSep ", " lanSubnets} } return";
 
-  lanRule6 = lib.optionalString (lanSubnet6 != null) "meta nfproto ipv6 ip6 saddr != { ${lanSubnet6} } return";
+  lanRule6 = lib.optionalString (
+    lanSubnet6 != null
+  ) "meta nfproto ipv6 ip6 saddr != { ${lanSubnet6} } return";
 
-  bypassMacRule = lib.optionalString (bypassMacs != [ ]) ("ether saddr { ${lib.concatStringsSep ", " bypassMacs} } return");
+  bypassMacRule = lib.optionalString (bypassMacs != [ ]) (
+    "ether saddr { ${lib.concatStringsSep ", " bypassMacs} } return"
+  );
 
   portList = "{ " + lib.concatStringsSep ", " (map toString extraPorts) + " }";
   portRule = lib.optionalString (extraPorts != [ ]) (
@@ -154,6 +166,12 @@ in
     enable = true; # 保留 input 保护（挡住来自 WAN 的 7890/9090）
     checkReversePath = false; # 避免 nixos-fw 的 rpfilter 误丢 tproxy 包
     filterForward = false; # 旁路网关必须放行全部转发
+
+    # 关键（尤其 v6）：被 tproxy 接管的包、以及被 dns 链 redirect 到 :1053 的包，
+    # 最后都会走 input 链。network.nix 里的放行规则只写了 `ip saddr`（v4），
+    # v6 会被 nixos-fw 默认策略丢掉 —— 表现为「v6 DNS 静默超时 / v6 代理不通」。
+    # 这里按接口信任整个 LAN（v4/v6 同时生效），也避免依赖会变的 v6 前缀。
+    trustedInterfaces = lanIfaces;
   };
 
   environment.systemPackages = with pkgs; [
@@ -162,6 +180,8 @@ in
     iproute2
     conntrack-tools
     bind.dnsutils
+    radvd # radvdump：看光猫和本机发的 RA
+    tcpdump
   ];
 
   networking.nftables.tables.mihomo = {
@@ -307,4 +327,108 @@ in
   # resolved，而链路级设置优先于上面的全局 DoT —— 结果就是投毒照样生效。
   # 强制 "none" 后 NM 不再触碰 DNS，本机解析只认 resolved.conf 里的 DoT。
   networking.networkmanager.dns = lib.mkForce "none";
+
+  # ================= 8. IPv6 旁路网关：RA（默认路由 + RDNSS） =================
+  # Android 只能静态配 v4，没法指定 v6 网关/DNS。所以由本机用 radvd 广播：
+  #   - AdvDefaultPreference high：RFC 4191 的 Prf 字段，比光猫（通常 medium）高，
+  #     支持该扩展的设备会优先把本机当 v6 默认路由；
+  #   - RDNSS：把本机的 link-local 作为 v6 DNS 广告出去（Android 只认 RA 里的
+  #     DNS，不支持 DHCPv6）；
+  #   - 不发 PIO：地址前缀仍由光猫的 RA 分配，本机只接管「路由 + DNS」，
+  #     光猫换前缀 / 本机重启都不需要同步任何东西。
+  #
+  # 两套 RA 共存（多路由器是 RFC 4861 的正常场景）。
+  # `systemctl stop mihomo-ipv6-ra` 即整体回退到光猫当网关。
+  #
+  # RDNSS 用 link-local 而不是全局地址：ll 由 MAC（EUI-64）决定、不会过期，
+  # 而全局地址随 PD 前缀变，写死后会变成「客户端拿到的 DNS 已失效」。
+  # 配置在启动时生成，因为这些值只能在运行期取到。
+  #
+  # 注意：服务是「等待就绪 → 开始广告」的循环，**缺条件时不会失败退出**：
+  # 一个非关键服务失败会让 `nixos-rebuild switch` 整体回退（switch-to-configuration
+  # 返回 4），而光猫的 RA 又常常比 multi-user.target 晚，所以宁可挂着等。
+  systemd.services.mihomo-ipv6-ra = lib.mkIf (lanIfaces != [ ]) {
+    description = "IPv6 RA for the LAN (high-preference default route + RDNSS)";
+    wantedBy = [ "multi-user.target" ];
+    wants = [ "network-online.target" ];
+    # 等 mihomo（DNS）与 nftables（dns 重定向）就绪，否则客户端切过来会解析失败
+    after = [
+      "network-online.target"
+      "mihomo.service"
+      "nftables.service"
+    ];
+
+    serviceConfig = {
+      Type = "simple";
+      RuntimeDirectory = "radvd"; # 放 radvd.pid
+      # 地址/默认路由都来自光猫的 RA，可能晚于 network-online.target；
+      # 没就绪就循环等待（不 exit，否则激活会失败），就绪后再开始广告。
+      ExecStart = pkgs.writeShellScript "gateway-radvd" ''
+        set -u
+        iface=${lib.escapeShellArg (lib.head lanIfaces)}
+        ip=${pkgs.iproute2}/bin/ip
+        conf=/run/radvd/radvd.conf
+
+        getaddr() {
+          $ip -6 -o addr show dev "$iface" scope "$1" 2>/dev/null \
+            | ${pkgs.gnused}/bin/sed -n 's|.*inet6 \([^/]*\)/.*|\1|p' \
+            | ${pkgs.coreutils}/bin/head -n1 || true
+        }
+        getconf() {
+          ${pkgs.coreutils}/bin/cat "/proc/sys/net/ipv6/conf/$iface/$1" 2>/dev/null || echo "?"
+        }
+
+        # 内核在 forwarding=1 时默认忽略 RA（accept_ra<2 就拿不到全局地址），
+        # 而 NetworkManager 每次重连都可能把 accept_ra 改回 0/1，所以每轮重校一次。
+        tries=0
+        while :; do
+          if [ -w "/proc/sys/net/ipv6/conf/$iface/accept_ra" ]; then
+            echo 2 > "/proc/sys/net/ipv6/conf/$iface/accept_ra" 2>/dev/null || true
+          fi
+
+          glob=$(getaddr global)
+          ll=$(getaddr link)
+          route=$($ip -6 route show default 2>/dev/null || true)
+          if [ -n "$glob" ] && [ -n "$ll" ] && [ -n "$route" ]; then
+            break
+          fi
+
+          tries=$((tries + 1))
+          if [ -n "$glob" ]; then a="global ok"; else a="NO global address"; fi
+          if [ -n "$ll" ]; then b="ll ok"; else b="NO link-local"; fi
+          if [ -n "$route" ]; then c="default ok"; else c="NO default route"; fi
+          echo "mihomo-ipv6-ra: waiting on $iface (#$tries): $a, $b, $c, accept_ra=$(getconf accept_ra) forwarding=$(getconf forwarding) disable_ipv6=$(getconf disable_ipv6)" >&2
+          if [ "$tries" -le 2 ]; then
+            $ip -6 addr show dev "$iface" >&2 2>/dev/null || true
+            $ip -6 route show default >&2 2>/dev/null || true
+          fi
+          ${pkgs.coreutils}/bin/sleep 15
+        done
+
+        ${pkgs.coreutils}/bin/cat > "$conf" <<EOF
+        interface $iface {
+          AdvSendAdvert on;
+          AdvDefaultPreference high;
+          AdvDefaultLifetime 300;
+          AdvManagedFlag off;
+          AdvOtherConfigFlag off;
+          AdvHomeAgentFlag off;
+          AdvSourceLLAddress on;
+          AdvRASolicitedUnicast on;
+          AdvLinkMTU 0;
+          MinRtrAdvInterval 40;
+          MaxRtrAdvInterval 100;
+          RDNSS $ll {
+            AdvRDNSSLifetime 300;
+          };
+        };
+        EOF
+
+        echo "advertising: default route via $ll (global $glob), RDNSS $ll" >&2
+        exec ${pkgs.radvd}/bin/radvd -n -C "$conf" -m stderr -p /run/radvd/radvd.pid
+      '';
+      Restart = "always";
+      RestartSec = 15;
+    };
+  };
 }
