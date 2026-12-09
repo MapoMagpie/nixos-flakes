@@ -24,6 +24,9 @@ in
     # own `self`, which the module never reads — pass null instead of reaching for
     # `pkgs` here, which would recurse while `imports` is collected.
     (import ../../pkgs/shojiwm/nixos-module.nix { self = null; })
+    # Our own systemd session layer on top of it (upstream execs the compositor
+    # directly, which leaves graphical-session.target inactive and breaks portals).
+    ./shojiwm-session.nix
   ];
 
   programs.niri.enable = false;
