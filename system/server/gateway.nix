@@ -8,7 +8,8 @@
 #   3. 不用 services.mihomo：它的 PrivateUsers / RestrictAddressFamilies 会让
 #      IP_TRANSPARENT 拿不到 host netns 的 CAP_NET_ADMIN，TProxy 起不来。
 #   4. 额外发 IPv6 RA（radvd，默认路由 high 优先级 + RDNSS），让只能静态配 v4
-#      的设备（Android）也能把 v6 网关/DNS 指向本机，见第 8 节。
+#      的设备（Android）也能把 v6 网关/DNS 指向本机，见第 8 节。只用 unicast
+#      发给 raClients 里登记过的客户端（光猫的有线口会吞掉组播 RA）。
 #
 # 下面 let 里的常量必须与 config.yaml 对齐（tproxy-port / routing-mark /
 # fake-ip-range / fake-ip-range6 / ipv6 / dns.listen），否则规则和 mihomo 对不上。
@@ -24,6 +25,49 @@
 let
   # ===== 按实际情况修改 =====
   lanIfaces = [ "enp2s0" ]; # 局域网网卡；[] = 不限制接口
+  # RA 用的固定 link-local：radvd 的 RA 源地址和 RDNSS 都用它，所以客户端的
+  # 默认路由（via）和 DNS 地址也都指向它 —— 必须稳定。
+  # 不取接口上的第一个 ll：那是 NM 生成的 RFC 7217 隐私地址，NM secret_key
+  # 丢失 / 重装系统就会变，写死在别处的网关/DNS 会静默失效（这次踩的坑）。
+  # 避开光猫的 fe80::1，也避开 fe80::2 / fe80::1:1 这类设备默认值。
+  lanLl = "fe80::b1";
+  # 只向这些客户端发 RA（radvd 的 clients{}：不再组播，改为逐个单播）。
+  # 光猫的 RA 仍旧组播、仍负责分配前缀/地址；本机只负责「高优先级默认路由 + DNS」。
+  # 不在列表里的设备不会断网，只是继续走光猫（medium 路由），即不经过代理。
+  # 注意：这里写的是客户端的 link-local，必须稳定；设备重装/重置网络/NM
+  # secret_key 丢失后会变（手机会因「随机 MAC」而变），变了就得改这里。
+  raClients = [
+    "fe80::b76a:a753:398b:797d"
+    "fe80::ecf2:49ff:feeb:6d69"
+    "fe80::f582:a6a5:8882:61cc"
+    "fe80::9ed1:45f6:a3db:c5f7"
+  ];
+  # clients{} 块：只单播给 raClients 里的地址、**不再组播**。
+  # 空列表时整块省略 → 退回普通的组播 RA。
+  raClientsConf = lib.optionalString (raClients != [ ]) ("  clients {\n" + lib.concatMapStringsSep "\n" (c: "    ${c};") raClients + "\n  };\n");
+  # radvd 配置是静态的（lanLl / raClients 都是编译期常量），所以直接进 store；
+  # 想知道实际通告了什么，cat 一下这个路径就行，journal 里也会打印它。
+  raConf = pkgs.writeText "radvd.conf" ''
+    interface ${lib.head lanIfaces} {
+      AdvSendAdvert on;
+      AdvDefaultPreference high;
+      AdvDefaultLifetime 300;
+      AdvManagedFlag off;
+      AdvOtherConfigFlag off;
+      AdvHomeAgentFlag off;
+      AdvSourceLLAddress on;
+      AdvRASolicitedUnicast on;
+      AdvRASrcAddress {
+        ${lanLl};
+      };
+      AdvLinkMTU 0;
+      MinRtrAdvInterval 40;
+      MaxRtrAdvInterval 100;
+      RDNSS ${lanLl} {
+        AdvRDNSSLifetime 300;
+      };
+    ${raClientsConf}};
+  '';
   lanSubnets = [
     "192.168.1.0/24"
     "192.168.10.0/24"
@@ -65,21 +109,13 @@ let
   configFile = "${userHome}/.config/mihomo/config.yaml";
 
   # ===== 规则片段 =====
-  ifaceRule = lib.optionalString (lanIfaces != [ ]) (
-    lib.concatMapStringsSep "\n  " (i: "iifname != \"${i}\" return") lanIfaces
-  );
+  ifaceRule = lib.optionalString (lanIfaces != [ ]) (lib.concatMapStringsSep "\n  " (i: "iifname != \"${i}\" return") lanIfaces);
 
-  lanRule4 = lib.optionalString (
-    lanSubnets != [ ]
-  ) "meta nfproto ipv4 ip saddr != { ${lib.concatStringsSep ", " lanSubnets} } return";
+  lanRule4 = lib.optionalString (lanSubnets != [ ]) "meta nfproto ipv4 ip saddr != { ${lib.concatStringsSep ", " lanSubnets} } return";
 
-  lanRule6 = lib.optionalString (
-    lanSubnet6 != null
-  ) "meta nfproto ipv6 ip6 saddr != { ${lanSubnet6} } return";
+  lanRule6 = lib.optionalString (lanSubnet6 != null) "meta nfproto ipv6 ip6 saddr != { ${lanSubnet6} } return";
 
-  bypassMacRule = lib.optionalString (bypassMacs != [ ]) (
-    "ether saddr { ${lib.concatStringsSep ", " bypassMacs} } return"
-  );
+  bypassMacRule = lib.optionalString (bypassMacs != [ ]) ("ether saddr { ${lib.concatStringsSep ", " bypassMacs} } return");
 
   portList = "{ " + lib.concatStringsSep ", " (map toString extraPorts) + " }";
   portRule = lib.optionalString (extraPorts != [ ]) (
@@ -340,20 +376,63 @@ in
   # 两套 RA 共存（多路由器是 RFC 4861 的正常场景）。
   # `systemctl stop mihomo-ipv6-ra` 即整体回退到光猫当网关。
   #
-  # RDNSS 用 link-local 而不是全局地址：ll 由 MAC（EUI-64）决定、不会过期，
-  # 而全局地址随 PD 前缀变，写死后会变成「客户端拿到的 DNS 已失效」。
-  # 配置在启动时生成，因为这些值只能在运行期取到。
+  # clients{} = 只单播给 raClients 里那几个地址，**不再发组播**。
+  # 这么做的原因：光猫的有线 LAN 口会吞掉从有线口进来的 RA（组播），PC 一直
+  # 收不到本机的 RA；而单播这条路实测完全通。
+  # 代价：新设备默认拿不到高优先级路由（仍从光猫拿到地址 + medium 路由，能上网，
+  # 只是不走代理）；想允许未登记设备「主动问就回」，加 UnrestrictedUnicast on。
+  #
+  # RDNSS / RA 源地址用**固定的** link-local（lanLl），不用全局地址、也不依赖
+  # 接口上那个由 NM 生成的隐私 ll：全局地址随 PD 前缀变；隐私 ll 随 NM 的
+  # secret_key 变。两者都会让「客户端已学到/写死的网关和 DNS」静默失效。
+  # 接口上会同时有两个 ll，所以必须显式 AdvRASrcAddress，否则 radvd 取
+  # 「第一个 ll」的顺序不可控，而 RA 的源地址就是客户端默认路由的网关。
+  # 配置本身是静态的（见 raConf），要确认实际通告内容直接 cat store 里那份。
   #
   # 注意：服务是「等待就绪 → 开始广告」的循环，**缺条件时不会失败退出**：
   # 一个非关键服务失败会让 `nixos-rebuild switch` 整体回退（switch-to-configuration
   # 返回 4），而光猫的 RA 又常常比 multi-user.target 晚，所以宁可挂着等。
+  # 固定 ll 靠 timer 定期 replace 兜底：NM 重连、内核清理、手滑删地址都可能让
+  # 它消失，而它一没，radvd 就会禁用该接口（客户端的 high 优先级默认路由
+  # 和 RDNSS 跟着失效，静默）。replace 幂等，已存在时是无操作。
+  systemd.services.ipv6-lan-link-local = lib.mkIf (lanIfaces != [ ]) {
+    description = "Fixed IPv6 link-local ${lanLl} on the LAN interface";
+    wantedBy = [ "multi-user.target" ];
+    after = [ "network.target" ];
+    serviceConfig = {
+      Type = "oneshot";
+      ExecStart = pkgs.writeShellScript "ipv6-lan-link-local" ''
+        set -u
+        ll=${lib.escapeShellArg "${lanLl}/64"}
+        ip=${pkgs.iproute2}/bin/ip
+        for iface in ${lib.escapeShellArgs lanIfaces}; do
+          $ip -6 addr replace "$ll" dev "$iface" noprefixroute || true
+          $ip -6 -o addr show dev "$iface" scope link | ${pkgs.gnugrep}/bin/grep -F "$ll" || true
+        done
+      '';
+    };
+  };
+  systemd.timers.ipv6-lan-link-local = lib.mkIf (lanIfaces != [ ]) {
+    description = "Keep ${lanLl} on the LAN interface";
+    wantedBy = [ "timers.target" ];
+    timerConfig = {
+      OnBootSec = "20s";
+      OnUnitActiveSec = "5min";
+      Unit = "ipv6-lan-link-local.service";
+    };
+  };
+
   systemd.services.mihomo-ipv6-ra = lib.mkIf (lanIfaces != [ ]) {
     description = "IPv6 RA for the LAN (high-preference default route + RDNSS)";
     wantedBy = [ "multi-user.target" ];
-    wants = [ "network-online.target" ];
+    wants = [
+      "network-online.target"
+      "ipv6-lan-link-local.service" # 先有 lanLl，radvd 才能把它当源地址
+    ];
     # 等 mihomo（DNS）与 nftables（dns 重定向）就绪，否则客户端切过来会解析失败
     after = [
       "network-online.target"
+      "ipv6-lan-link-local.service"
       "mihomo.service"
       "nftables.service"
     ];
@@ -367,7 +446,8 @@ in
         set -u
         iface=${lib.escapeShellArg (lib.head lanIfaces)}
         ip=${pkgs.iproute2}/bin/ip
-        conf=/run/radvd/radvd.conf
+        ll=${lib.escapeShellArg lanLl}
+        conf=${raConf}
 
         getaddr() {
           $ip -6 -o addr show dev "$iface" scope "$1" 2>/dev/null \
@@ -377,6 +457,12 @@ in
         getconf() {
           ${pkgs.coreutils}/bin/cat "/proc/sys/net/ipv6/conf/$iface/$1" 2>/dev/null || echo "?"
         }
+        # 固定 ll 是否已在且已通过 DAD（tentative 时 radvd 会拒绝用它当源）
+        ll_ready() {
+          $ip -6 -o addr show dev "$iface" 2>/dev/null \
+            | ${pkgs.gnugrep}/bin/grep -E "inet6 $ll/64 " \
+            | ${pkgs.gnugrep}/bin/grep -qv tentative
+        }
 
         # 内核在 forwarding=1 时默认忽略 RA（accept_ra<2 就拿不到全局地址），
         # 而 NetworkManager 每次重连都可能把 accept_ra 改回 0/1，所以每轮重校一次。
@@ -385,17 +471,18 @@ in
           if [ -w "/proc/sys/net/ipv6/conf/$iface/accept_ra" ]; then
             echo 2 > "/proc/sys/net/ipv6/conf/$iface/accept_ra" 2>/dev/null || true
           fi
+          # 兜底：ipv6-lan-link-local.timer 会周期补，这里保证 radvd 起来前一定有
+          $ip -6 addr replace "$ll"/64 dev "$iface" noprefixroute 2>/dev/null || true
 
           glob=$(getaddr global)
-          ll=$(getaddr link)
           route=$($ip -6 route show default 2>/dev/null || true)
-          if [ -n "$glob" ] && [ -n "$ll" ] && [ -n "$route" ]; then
+          if [ -n "$glob" ] && ll_ready && [ -n "$route" ]; then
             break
           fi
 
           tries=$((tries + 1))
           if [ -n "$glob" ]; then a="global ok"; else a="NO global address"; fi
-          if [ -n "$ll" ]; then b="ll ok"; else b="NO link-local"; fi
+          if ll_ready; then b="ll $ll ok"; else b="ll $ll NOT ready"; fi
           if [ -n "$route" ]; then c="default ok"; else c="NO default route"; fi
           echo "mihomo-ipv6-ra: waiting on $iface (#$tries): $a, $b, $c, accept_ra=$(getconf accept_ra) forwarding=$(getconf forwarding) disable_ipv6=$(getconf disable_ipv6)" >&2
           if [ "$tries" -le 2 ]; then
@@ -405,26 +492,7 @@ in
           ${pkgs.coreutils}/bin/sleep 15
         done
 
-        ${pkgs.coreutils}/bin/cat > "$conf" <<EOF
-        interface $iface {
-          AdvSendAdvert on;
-          AdvDefaultPreference high;
-          AdvDefaultLifetime 300;
-          AdvManagedFlag off;
-          AdvOtherConfigFlag off;
-          AdvHomeAgentFlag off;
-          AdvSourceLLAddress on;
-          AdvRASolicitedUnicast on;
-          AdvLinkMTU 0;
-          MinRtrAdvInterval 40;
-          MaxRtrAdvInterval 100;
-          RDNSS $ll {
-            AdvRDNSSLifetime 300;
-          };
-        };
-        EOF
-
-        echo "advertising: default route via $ll (global $glob), RDNSS $ll" >&2
+        echo "advertising to ${toString (lib.length raClients)} client(s): default route via $ll (global $glob), RDNSS $ll; conf=$conf" >&2
         exec ${pkgs.radvd}/bin/radvd -n -C "$conf" -m stderr -p /run/radvd/radvd.pid
       '';
       Restart = "always";
