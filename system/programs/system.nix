@@ -48,7 +48,7 @@
     file
     which
     tree
-    btop
+    bottom
 
     sysstat
     ethtool
