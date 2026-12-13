@@ -31,13 +31,13 @@
 # (verified to be the same derivation as `pkgs.shojiwm`).
 
 let
-  rev = "7c70e3ac3879afb155d8581df3cabc22cca76cd5";
+  rev = "a54072ada87e7c9cbcab3e09b6f5980c07c43022";
 
   src = fetchFromGitHub {
     owner = "MapoMagpie";
     repo = "ShojiWM";
     inherit rev;
-    hash = "sha256-t2q0XZN72WwdjnP2D1Iu/ppOWdTPuxFo8OvjLICyNjE=";
+    hash = "sha256-8R/Endy1C4GfIlX+Tf7oHuF7tM6jB4YHLfsFZqL+LoE=";
   };
 in
 callPackage (src + "/nix/package.nix") {
