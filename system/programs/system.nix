@@ -10,7 +10,7 @@
   };
   programs.bash = {
     enable = true;
-    completion.enable = false;
+    completion.enable = true;
     # interactiveShellInit = ''
     #   enable -f ${pkgs.flyline}/lib/libflyline.so flyline
     # '';
