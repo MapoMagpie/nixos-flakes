@@ -34,7 +34,6 @@
     ouch
 
     ripgrep
-    eza
     fzf
     jq
     sd
@@ -53,6 +52,10 @@
     sysstat
     ethtool
     socat
+    nmap
+    inetutils
+    dig
+    tcpdump
 
     ddcutil
     brightnessctl
@@ -65,7 +68,6 @@
     # helix (from overlay, pre-built runtime avoids eval overhead)
     helix
     miniserve
-    shpool
 
     tldr
     bat
