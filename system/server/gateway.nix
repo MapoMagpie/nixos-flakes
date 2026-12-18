@@ -87,7 +87,7 @@ let
   routeTable6 = 101; # v6 策略路由表（必须与 v4 分开）
 
   fakeIpRange = "198.18.0.0/15"; # = config.yaml 的 fake-ip-range
-  fakeIpRange6 = "fc00::/16"; # = config.yaml 的 fake-ip-range6
+  fakeIpRange6 = "2001:2::/48"; # = config.yaml 的 fake-ip-range6
 
   # 端口白名单：目的地址不在 fake-ip 段内时，只有这些端口才进 mihomo。
   # 想让 IP 直连的应用（游戏/语音/P2P）也走代理，就扩大或清空这个列表。
@@ -149,7 +149,8 @@ let
                  169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16,
                  224.0.0.0/4, 240.0.0.0/4 } return # 保留地址直连
 
-      # v6 保留地址直连，但 ULA 里的 fake-ip6 网段要留下
+      # v6 保留地址直连；ULA 直连，但若 fake-ip6 取在 ULA 内仍要豁免（当前
+      # fakeIpRange6 不在 fc00::/7 里，这条 != 恒真，等价于 ULA 全部直连）
       ip6 daddr { ::1/128, fe80::/10, ff00::/8 } return
       ip6 daddr fc00::/7 ip6 daddr != { ${fakeIpRange6} } return
 
