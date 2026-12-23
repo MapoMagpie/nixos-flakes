@@ -58,14 +58,9 @@
     ];
   };
 
-  # nix.gc is disabled in favor of programs.nh.clean
-  # nix.gc = {
-  #   automatic = true;
-  #   dates = "weekly";
-  #   options = "--delete-older-than 1w";
-  # };
-
   hardware.i2c.enable = true;
+
+  boot.kernelPackages = pkgs.linuxPackages_7_3;
 
   # Bootloader
   boot.loader.systemd-boot.enable = true;
