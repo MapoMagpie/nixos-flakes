@@ -43,6 +43,11 @@
     fsType = "ext4";
   };
 
+  fileSystems."/mnt/g256" = {
+    device = "/dev/disk/by-uuid/ccb2951c-3bc0-4ea8-9ffa-9092c761d6f7";
+    fsType = "btrfs";
+  };
+
   swapDevices = [ ];
 
   nixpkgs.hostPlatform = lib.mkDefault "x86_64-linux";
