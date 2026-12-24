@@ -11,11 +11,29 @@ let
       "Application"
     ];
   };
+  lutris = pkgs.lutris.override {
+    steamSupport = false;
+    # 只装进 64 位 FHS 的程序
+    extraPkgs =
+      pkgs: with pkgs; [
+        gamescope
+        winetricks
+      ];
+    # multiPkgs 会同时安装 64 位和 32 位版本，适合 MangoHud/GameMode 的预加载库
+    extraLibraries =
+      pkgs: with pkgs; [
+        mangohud
+        gamemode
+      ];
+  };
 in
 {
   environment.systemPackages = [
     steam-gamescope-desktop
+    lutris
   ];
+  # Lutris 每款游戏可勾选 GameMode；需要用户级 gamemoded 和 cap_sys_nice。
+  programs.gamemode.enable = true;
   programs.steam = {
     enable = true;
     gamescopeSession = {
