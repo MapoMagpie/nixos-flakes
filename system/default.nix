@@ -29,6 +29,13 @@
       "libvirtd"
     ];
     openssh.authorizedKeys.keys = host.openssh.authorizedKeys.normal;
+  }
+  # 无头主机没有图形登录会话，只有用户登录过才用户级 systemd manager 才会运行，
+  # 否则 systemd.user.services（如 dotfiles-activation）既不会开机启动，
+  # nixos-rebuild switch --target-host 也会因为 manager 不在而跳过它们。
+  # 开启 linger 让 user@.service 开机即启动。
+  // lib.optionalAttrs (!host.enable_ui) {
+    linger = true;
   };
 
   # root 的 ssh 公钥: 未显式配置 rootOpensshKeys 时回退到普通用户的 keys

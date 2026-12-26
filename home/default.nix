@@ -41,8 +41,9 @@ in
 
   systemd.user.services.dotfiles-activation = {
     wantedBy = [ "default.target" ];
-    before = [ "graphical-session-pre.target" ];
-    after = [ "default.target" ];
+    # 只有图形主机才存在 graphical-session-pre.target；无头主机上这个 ordering
+    # 指向一个永远不会被拉起的 target，没有意义。
+    before = lib.optionals host.enable_ui [ "graphical-session-pre.target" ];
     serviceConfig = {
       Type = "oneshot";
       RemainAfterExit = true;
